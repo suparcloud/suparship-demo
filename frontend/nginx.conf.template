@@ -1,0 +1,24 @@
+# Serves the built SPA and proxies /api to the api component. The upstream is
+# an ENV VAR (nginx's stock envsubst-on-templates handles the substitution) so
+# the SAME image works everywhere: docker-compose sets http://api:8000, and in
+# suparship you set API_UPSTREAM on the frontend component to the api
+# component's Service — same-origin from the browser's point of view, so no
+# CORS and one host per env.
+server {
+    listen 80;
+
+    location /api/ {
+        proxy_pass ${API_UPSTREAM};
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location /healthz {
+        proxy_pass ${API_UPSTREAM};
+    }
+
+    location / {
+        root /usr/share/nginx/html;
+        try_files $uri /index.html;
+    }
+}

@@ -1,0 +1,85 @@
+name: build
+
+# Builds BOTH images at the SAME tag, always. suparship's composed previews
+# deploy every component of an app at one tag, and Kargo freight assembles
+# per-tag — so the tag is computed once and shared, never per-image.
+#
+# Tags:
+#   PRs        → pr-<n>-<short-sha>   (immutable per push; previews point here)
+#   main       → main-<short-sha> + edge
+#   v* tags    → X.Y.Z (+ X.Y, X)     (what staging/prod promote through)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  tag:
+    name: Compute the shared tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.compute.outputs.tag }}
+    steps:
+      - id: compute
+        env:
+          # On pull_request events GITHUB_SHA is the synthetic MERGE commit —
+          # the preview workflow tags from the HEAD sha, so we must too, or the
+          # preview points at a tag that was never pushed.
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          SHORT_SHA="${HEAD_SHA::7}"
+          case "$GITHUB_REF" in
+            refs/tags/v*)   TAG="${GITHUB_REF#refs/tags/v}" ;;
+            refs/pull/*)    TAG="pr-${{ github.event.pull_request.number }}-${SHORT_SHA}" ;;
+            *)              TAG="main-${SHORT_SHA}" ;;
+          esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "shared tag: $TAG"
+
+  build:
+    name: Build & push ${{ matrix.component }}
+    needs: tag
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        component: [frontend, api]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        # Fork PRs have no secrets — build only, don't push. (Previews for fork
+        # PRs therefore need a maintainer-pushed tag; same-repo PRs push fine.)
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.component }}
+          push: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+          tags: |
+            ${{ env.REGISTRY }}/${{ github.repository }}-${{ matrix.component }}:${{ needs.tag.outputs.tag }}
+            ${{ github.ref == 'refs/heads/main' && format('{0}/{1}-{2}:edge', env.REGISTRY, github.repository, matrix.component) || '' }}
+          build-args: |
+            VERSION=${{ needs.tag.outputs.tag }}
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
