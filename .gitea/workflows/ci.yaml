@@ -1,0 +1,132 @@
+name: ci
+
+# The LOCAL-DEV twin of .github/workflows/{build,preview}.yaml, for the
+# suparship dev loop: this repo mirrored into the in-cluster Gitea
+# (`task demo:shipnotes` in the suparship repo does the wiring), built by the
+# host-docker act_runner, pushed into the local kind registry. Inert on
+# GitHub — only Gitea executes .gitea/workflows.
+#
+# Same tag contract as the GitHub workflow — one shared tag for BOTH images
+# (composed previews deploy every component at one tag; Kargo freight
+# assembles per-tag):
+#
+#   PRs     → pr-<n>-<7sha>   (immutable per push; previews point here)
+#   main    → main-<7sha>     (what staging CD watches)
+#   v* tags → X.Y.Z
+#
+# There are no separate "release" tags: promotion moves the SAME immutable
+# tag staging → prod (that's the point of freight).
+#
+# One workflow instead of two because build + preview coordinate by job
+# dependency here — Gitea has no cross-workflow check-waiting.
+#
+# Dev-loop specifics (why some values look odd):
+#   - REGISTRY localhost:5001: the job's docker CLI talks to the HOST daemon
+#     (socket mounted by the runner), and the daemon resolves localhost:5001
+#     to the kind registry — same path as suparship's color-app demo.
+#   - GITEA_URL host.docker.internal:3000: job containers can't resolve the
+#     instance's ROOT_URL host, so checkout and API calls pin the
+#     host-reachable address.
+#
+# Wiring (set by `task demo:shipnotes`):
+#   vars.SUPARSHIP_API / SUPARSHIP_PROJECT / SUPARSHIP_APP
+#   secrets.SUPARSHIP_TOKEN   — project API token, developer role
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+env:
+  REGISTRY: localhost:5001
+  IMAGE_PREFIX: demo/shipnotes
+  GITEA_URL: http://host.docker.internal:3000
+
+jobs:
+  build:
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.compute.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          github-server-url: http://host.docker.internal:3000
+
+      - name: Compute the shared tag
+        id: compute
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          SHORT_SHA="${HEAD_SHA::7}"
+          case "$GITHUB_REF" in
+            refs/tags/v*)   TAG="${GITHUB_REF#refs/tags/v}" ;;
+            refs/pull/*)    TAG="pr-${{ github.event.pull_request.number }}-${SHORT_SHA}" ;;
+            *)              TAG="main-${SHORT_SHA}" ;;
+          esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "shared tag: $TAG"
+
+      - name: Build & push frontend + api
+        run: |
+          TAG="${{ steps.compute.outputs.tag }}"
+          for component in frontend api; do
+            IMAGE="$REGISTRY/$IMAGE_PREFIX-$component:$TAG"
+            echo "── $IMAGE"
+            docker build --build-arg VERSION="$TAG" -t "$IMAGE" "$component"
+            docker push "$IMAGE"
+          done
+
+  preview:
+    needs: build
+    if: github.event_name == 'pull_request' && github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    env:
+      API: ${{ vars.SUPARSHIP_API }}
+      PROJECT: ${{ vars.SUPARSHIP_PROJECT }}
+      APP: ${{ vars.SUPARSHIP_APP }}
+      NAME: pr-${{ github.event.pull_request.number }}
+    steps:
+      - name: Create or update the preview
+        run: |
+          code=$(curl -sS -o /tmp/resp -w '%{http_code}' \
+            -X POST "$API/projects/$PROJECT/apps/$APP/previews" \
+            -H "Authorization: Bearer ${{ secrets.SUPARSHIP_TOKEN }}" \
+            -H 'Content-Type: application/json' \
+            -d "{\"name\":\"$NAME\",\"imageTag\":\"${{ needs.build.outputs.tag }}\"}")
+          echo "HTTP $code"; cat /tmp/resp; echo
+          if [ "$code" = "404" ]; then
+            echo "::notice::app '$APP' doesn't exist yet — create it in the suparship UI (see README) and previews activate on the next push."
+            exit 0
+          fi
+          [ "$code" = "200" ] || [ "$code" = "201" ] || exit 1
+
+      - name: Comment the preview URL (first push only)
+        if: github.event.action == 'opened'
+        run: |
+          url=$(grep -o '"url"[[:space:]]*:[[:space:]]*"[^"]*"' /tmp/resp | head -1 | sed 's/.*"\([^"]*\)"$/\1/' || true)
+          body="🚀 suparship preview \`$NAME\` is deploying.${url:+\n\nURL: $url}\n\nEvery push re-points it at the new build; closing tears it down."
+          curl -sS -o /dev/null -X POST \
+            "$GITEA_URL/api/v1/repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" \
+            -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+            -H 'Content-Type: application/json' \
+            -d "{\"body\":\"$body\"}" || true
+
+  teardown:
+    if: github.event_name == 'pull_request' && github.event.action == 'closed'
+    runs-on: ubuntu-latest
+    env:
+      API: ${{ vars.SUPARSHIP_API }}
+      PROJECT: ${{ vars.SUPARSHIP_PROJECT }}
+      APP: ${{ vars.SUPARSHIP_APP }}
+      NAME: pr-${{ github.event.pull_request.number }}
+    steps:
+      - name: Delete the preview
+        run: |
+          code=$(curl -sS -o /tmp/resp -w '%{http_code}' \
+            -X DELETE "$API/projects/$PROJECT/apps/$APP/previews/$NAME" \
+            -H "Authorization: Bearer ${{ secrets.SUPARSHIP_TOKEN }}")
+          echo "HTTP $code"; cat /tmp/resp; echo
+          case "$code" in 200|204|404) ;; *) exit 1 ;; esac

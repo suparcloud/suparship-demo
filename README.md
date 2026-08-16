@@ -83,6 +83,24 @@ The preview flow needs three repo settings (Settings → Secrets and variables �
 Actions): `SUPARSHIP_TOKEN` (secret — a project API token), `SUPARSHIP_API`,
 `SUPARSHIP_PROJECT`, `SUPARSHIP_APP` (vars).
 
+## Local loop (suparship dev cluster + Gitea)
+
+The same golden path runs fully locally against suparship's `task up` dev
+cluster — no GitHub, no ghcr. From a suparship checkout:
+
+```bash
+task up               # dev cluster incl. Gitea + an Actions runner
+task demo:shipnotes   # mirrors this repo into the local Gitea and wires
+                      # the Actions secret/vars for .gitea/workflows/ci.yaml
+```
+
+`.gitea/workflows/ci.yaml` (inert on GitHub) then builds both images at the
+same shared tags into the local registry (`localhost:5001/demo/shipnotes-*`),
+upserts previews on PRs, and tears them down on close. Create the app per the
+steps above — using image repos `demo/shipnotes-{frontend,api}` — and the
+`main-<sha>` builds flow to staging, promoting to prod through Kargo. Details:
+suparship's `docs/contributor-guide/hacking-on-suparship.md`.
+
 ## Repo layout
 
 ```
@@ -91,6 +109,9 @@ frontend/     React (Vite) → static nginx; /api proxied to $API_UPSTREAM.
 .github/
   build.yaml    both images, ONE shared tag per event (see comment in file)
   preview.yaml  PR → preview upsert; close → teardown
+.gitea/
+  ci.yaml       the local-dev twin: build → local registry, previews via the
+                in-cluster suparship (see "Local loop" above)
 ```
 
 Two conventions in this repo exist *because* of how suparship works, and are
