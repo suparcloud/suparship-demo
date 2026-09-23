@@ -29,9 +29,12 @@ permissions:
   pull-requests: write # preview URL comment
 
 env:
-  API: ${{ vars.SUPARSHIP_API }}
-  PROJECT: ${{ vars.SUPARSHIP_PROJECT }}
-  APP: ${{ vars.SUPARSHIP_APP }}
+  # Each accepts a repository VARIABLE or (fallback) a SECRET of the same
+  # name, so it works however you filed them. They must live on THIS repo (or
+  # at org level with this repo granted access).
+  API: ${{ vars.SUPARSHIP_API || secrets.SUPARSHIP_API }}
+  PROJECT: ${{ vars.SUPARSHIP_PROJECT || secrets.SUPARSHIP_PROJECT }}
+  APP: ${{ vars.SUPARSHIP_APP || secrets.SUPARSHIP_APP }}
   TOKEN: ${{ secrets.SUPARSHIP_TOKEN }}
   NAME: pr-${{ github.event.pull_request.number }}
   IMAGE_TAG: pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
@@ -40,6 +43,21 @@ jobs:
   preview:
     runs-on: ubuntu-latest
     steps:
+      - name: Check configuration
+        # Fail with WORDS, not `curl: (3) URL rejected` — an unset config is
+        # the most likely first-run failure and should name itself.
+        run: |
+          missing=""
+          [ -n "$API" ]     || missing="$missing SUPARSHIP_API(var)"
+          [ -n "$PROJECT" ] || missing="$missing SUPARSHIP_PROJECT(var)"
+          [ -n "$APP" ]     || missing="$missing SUPARSHIP_APP(var)"
+          [ -n "$TOKEN" ]   || missing="$missing SUPARSHIP_TOKEN(secret)"
+          if [ -n "$missing" ]; then
+            echo "::error::suparship preview is not configured on this repository. Missing:$missing"
+            echo "Set them under Settings → Secrets and variables → Actions of THIS repo (suparcloud/suparship-demo)."
+            echo "Note: SUPARSHIP_API must be reachable from GitHub-hosted runners — a laptop kind cluster needs a tunnel."
+            exit 1
+          fi
       # The images for this tag are built by build.yaml on the same PR events;
       # wait for them so the preview never points at a tag that doesn't exist
       # yet (ImagePullBackOff until the build lands, otherwise).

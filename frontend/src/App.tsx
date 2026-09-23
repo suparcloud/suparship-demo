@@ -49,7 +49,14 @@ export default function App() {
 
   return (
     <main style={{ maxWidth: 560, margin: "3rem auto", fontFamily: "system-ui, sans-serif", padding: "0 1rem" }}>
-      <h1 style={{ fontSize: "1.6rem" }}>📝 Shipnotes</h1>
+      <h1 style={{ fontSize: "1.6rem" }}>
+        📝 Shipnotes
+        {notes.length > 0 && (
+          <span style={{ marginLeft: 8, fontSize: "0.9rem", color: "#999", fontWeight: 400 }}>
+            {notes.length} note{notes.length === 1 ? "" : "s"}
+          </span>
+        )}
+      </h1>
       <p style={{ color: "#666" }}>
         React + FastAPI + Postgres, shipped by{" "}
         <a href="https://github.com/suparcloud/suparship">suparship</a>. Leave a
