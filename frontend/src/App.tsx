@@ -4,6 +4,7 @@ interface Note {
   id: number;
   text: string;
   createdAt: string;
+  wordCount?: number | null;
 }
 
 export default function App() {
@@ -31,6 +32,12 @@ export default function App() {
       .catch(() => setVersion("unknown"));
   }, []);
 
+  useEffect(() => {
+    if (!notes.some((note) => note.wordCount === null)) return;
+    const timer = window.setInterval(refresh, 2500);
+    return () => window.clearInterval(timer);
+  }, [notes]);
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!text.trim()) return;
@@ -51,7 +58,7 @@ export default function App() {
     <main style={{ maxWidth: 560, margin: "3rem auto", fontFamily: "system-ui, sans-serif", padding: "0 1rem" }}>
       <h1 style={{ fontSize: "1.6rem" }}>📝 Shipnotes</h1>
       <p style={{ color: "#666" }}>
-        React + FastAPI + Postgres, shipped by{" "}
+        React + FastAPI + worker + Postgres, shipped by{" "}
         <a href="https://github.com/suparcloud/suparship">suparship</a>. Leave a
         note; it lives in the env&apos;s own database.
       </p>
@@ -81,6 +88,8 @@ export default function App() {
             {n.text}
             <div style={{ color: "#999", fontSize: "0.75rem" }}>
               {new Date(n.createdAt).toLocaleString()}
+              {n.wordCount === null ? " · Counting words…" :
+                n.wordCount !== undefined && ` · ${n.wordCount} ${n.wordCount === 1 ? "word" : "words"}`}
             </div>
           </li>
         ))}

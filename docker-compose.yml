@@ -28,6 +28,15 @@ services:
       timeout: 4s
       retries: 15
 
+  worker:
+    build: ./api
+    command: ["python", "-m", "app.worker"]
+    environment:
+      DATABASE_URL: postgresql://demo:demo@db:5432/demo
+    depends_on:
+      api:
+        condition: service_healthy
+
   frontend:
     build: ./frontend
     environment:

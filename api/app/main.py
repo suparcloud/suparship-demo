@@ -35,6 +35,7 @@ async def lifespan(_: FastAPI):
     for attempt in range(30):
         try:
             with connect() as conn:
+                conn.execute("SELECT pg_advisory_xact_lock(771420)")
                 conn.execute(
                     "CREATE TABLE IF NOT EXISTS notes ("
                     "  id SERIAL PRIMARY KEY,"
@@ -42,6 +43,7 @@ async def lifespan(_: FastAPI):
                     "  created_at TIMESTAMPTZ NOT NULL DEFAULT now()"
                     ")"
                 )
+                conn.execute("ALTER TABLE notes ADD COLUMN IF NOT EXISTS word_count INTEGER")
             break
         except psycopg.OperationalError:
             if attempt == 29:
@@ -74,12 +76,12 @@ def list_notes():
     try:
         with connect() as conn:
             rows = conn.execute(
-                "SELECT id, text, created_at FROM notes ORDER BY id DESC LIMIT 50"
+                "SELECT id, text, created_at, word_count FROM notes ORDER BY id DESC LIMIT 50"
             ).fetchall()
     except psycopg.OperationalError as exc:
         raise HTTPException(status_code=503, detail=f"database unavailable: {exc}") from exc
     return [
-        {"id": r[0], "text": r[1], "createdAt": r[2].isoformat()} for r in rows
+        {"id": r[0], "text": r[1], "createdAt": r[2].isoformat(), "wordCount": r[3]} for r in rows
     ]
 
 
@@ -93,4 +95,4 @@ def add_note(note: NoteIn):
             ).fetchone()
     except psycopg.OperationalError as exc:
         raise HTTPException(status_code=503, detail=f"database unavailable: {exc}") from exc
-    return {"id": row[0], "text": row[1], "createdAt": row[2].isoformat()}
+    return {"id": row[0], "text": row[1], "createdAt": row[2].isoformat(), "wordCount": None}
