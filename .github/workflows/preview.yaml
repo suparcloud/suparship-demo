@@ -25,7 +25,7 @@ concurrency:
 
 permissions:
   contents: read
-  packages: write
+  checks: read # wait for both image builds
   pull-requests: write # preview URL comment
 
 env:
@@ -38,6 +38,8 @@ env:
 
 jobs:
   preview:
+    # Fork builds do not publish images or have access to deployment secrets.
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       # The images for this tag are built by build.yaml on the same PR events;
@@ -75,13 +77,20 @@ jobs:
         with:
           script: |
             const resp = require("fs").readFileSync("/tmp/resp", "utf8");
-            let url = "";
-            try { url = JSON.parse(resp).url || ""; } catch {}
+            const result = JSON.parse(resp);
+            const url = result.urls?.[0] || result.url;
+            // Shipnotes exposes the frontend on its component-specific route.
+            const route = url && new URL(url);
+            const appHost = process.env.NAME + "." + process.env.APP + ".preview.";
+            if (route?.hostname.startsWith(appHost)) {
+              route.hostname = route.hostname.replace(appHost,
+                process.env.NAME + "." + process.env.APP + "-frontend.preview.");
+            }
             await github.rest.issues.createComment({
               ...context.repo,
               issue_number: context.issue.number,
               body: `🚀 suparship preview \`${process.env.NAME}\` is deploying.` +
-                    (url ? `\n\nURL: ${url}` : "") +
+                    (route ? `\n\nURL: ${route.href}` : "") +
                     `\n\nEvery push to this PR re-points it at the new build; closing tears it down.`,
             });
 

@@ -3,8 +3,8 @@
 # composed previews assume one tag across an app's components.
 FROM node:22-alpine AS build
 WORKDIR /src
-COPY package.json package-lock.json* ./
-RUN npm install
+COPY package.json package-lock.json ./
+RUN npm ci
 COPY . .
 RUN npm run build
 
